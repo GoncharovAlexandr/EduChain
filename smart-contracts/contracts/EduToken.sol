@@ -21,7 +21,7 @@ contract EduToken is ERC20, Ownable {
 
     mapping(address => mapping(string => bool)) public completedCourses;
 
-    // 🔥 NEW: покупка курсов
+    //покупка курсов
     mapping(address => mapping(uint256 => bool)) public purchasedCourses;
 
     mapping(address => CoursePurchase[]) private purchaseHistory;
@@ -36,7 +36,7 @@ contract EduToken is ERC20, Ownable {
     }
 
     // =========================
-    // REWARD (backend only)
+    // REWARD
     // =========================
     function rewardStudent(
         address student,
@@ -61,7 +61,7 @@ contract EduToken is ERC20, Ownable {
     }
 
     // =========================
-    // BUY COURSE (FIXED)
+    // BUY COURSE
     // =========================
     function buyCourse(
         uint256 courseId,
