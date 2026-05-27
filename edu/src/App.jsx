@@ -1,746 +1,523 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { ethers } from "ethers";
 import axios from "axios";
 
+const CONTRACT_ADDRESS = "0x5FbDB2315678afecb367f032d93F642f64180aa3";
+
+const CONTRACT_ABI = [
+  "function balanceOf(address owner) view returns (uint256)",
+  "function rewardStudent(address student,uint256 amount,string memory course)",
+  "function buyCourse(uint256 courseId, uint256 price)",
+  "function getHistory(address student) view returns (tuple(string course,uint256 amount,uint256 timestamp)[])",
+  "function completedCourses(address,string) view returns (bool)",
+  "function getPurchases(address user) view returns (tuple(uint256 courseId, uint256 timestamp)[])"
+];
+
 function App() {
 
-const [wallet,setWallet]=useState("");
-const [balance,setBalance]=useState(100);
+  const [wallet, setWallet] = useState("");
+  const [balance, setBalance] = useState("0");
+  const [contract, setContract] = useState(null);
+  const [tab, setTab] = useState("courses");
+  const [history, setHistory] = useState([]);
+  const [completed, setCompleted] = useState([]);
+  const [purchasedCourseIds, setPurchasedCourseIds] = useState([]);
+  const [selectedAnswers, setSelectedAnswers] = useState({});
+  const [aiQuestion, setAiQuestion] = useState("");
+  const [aiAnswer, setAiAnswer] = useState("");
+  const [aiLoading, setAiLoading] = useState(false);
 
-const [tab,setTab]=useState("courses");
 
-const [history,setHistory]=useState([]);
-const [completed,setCompleted]=useState([]);
-const [ownedCourses,setOwnedCourses]=useState([]);
+  const allCourses = [
+    {
+      id: 1,
+      title: "Blockchain Basics",
+      reward: 50,
+      price: 0,
+      question: "Что хранится в блоке?",
+      options: ["Фотографии", "Транзакции", "Музыка"],
+      answer: "Транзакции",
+      isFree: true
+    },
+    {
+      id: 2,
+      title: "AI Fundamentals",
+      reward: 75,
+      price: 0,
+      question: "Что означает AI?",
+      options: ["Artificial Intelligence", "Auto Internet", "Advanced Input"],
+      answer: "Artificial Intelligence",
+      isFree: true
+    },
+    {
+      id: 3,
+      title: "Smart Contracts",
+      reward: 100,
+      price: 0,
+      question: "Где выполняется смарт-контракт?",
+      options: ["Blockchain", "Photoshop", "Excel"],
+      answer: "Blockchain",
+      isFree: true
+    },
+    // ПЛАТНЫЕ КУРСЫ (price > 0)
+    {
+      id: 4,
+      title: "DeFi Mastery",
+      reward: 150,
+      price: 30,
+      question: "Что такое DeFi?",
+      options: ["Decentralized Finance", "Digital Finance", "Direct Finance"],
+      answer: "Decentralized Finance",
+      isFree: false
+    },
+    {
+      id: 5,
+      title: "NFT Creation",
+      reward: 200,
+      price: 50,
+      question: "Что означает NFT?",
+      options: ["Non-Fungible Token", "New Finance Token", "Network Token"],
+      answer: "Non-Fungible Token",
+      isFree: false
+    },
+    {
+      id: 6,
+      title: "Web3 Development",
+      reward: 250,
+      price: 75,
+      question: "Что такое Web3?",
+      options: ["Decentralized Web", "Version 3.0", "Web Browser"],
+      answer: "Decentralized Web",
+      isFree: false
+    }
+  ];
 
-const [selectedAnswers,setSelectedAnswers]=useState({});
+  // 🔥 Доступные курсы для вкладки Courses:
+  // - Бесплатные (price = 0) - доступны ВСЕМ
+  // - Платные (price > 0) - только купленные
+  const availableCourses = allCourses.filter(course => {
+    if (course.price === 0) {
+      return true;
+    }
+    return purchasedCourseIds.includes(course.id);
+  });
 
-// AI States
-const [aiQuestion, setAiQuestion] = useState("");
-const [aiAnswer, setAiAnswer] = useState("");
-const [aiLoading, setAiLoading] = useState(false);
-const [aiSource, setAiSource] = useState("");
 
-const defaultCourses=[
-{
-id:1,
-title:"Blockchain Basics",
-reward:50,
-question:"Что хранится в блоке?",
-options:["Фотографии","Транзакции","Музыка"],
-answer:"Транзакции"
-},
-{
-id:2,
-title:"AI Fundamentals",
-reward:75,
-question:"Что означает AI?",
-options:["Artificial Intelligence","Auto Internet","Advanced Input"],
-answer:"Artificial Intelligence"
-},
-{
-id:3,
-title:"Smart Contracts",
-reward:100,
-question:"Где выполняется смарт-контракт?",
-options:["Blockchain","Photoshop","Excel"],
-answer:"Blockchain"
-}
-];
+  async function connectWallet() {
+    if (!window.ethereum) return alert("Install MetaMask");
 
-const premiumCourses=[
-{
-id:101,
-title:"Solidity Advanced",
-reward:150,
-price:150,
-question:"Что такое Solidity?",
-options:["Язык","Браузер","ОС"],
-answer:"Язык"
-},
-{
-id:102,
-title:"AI + Blockchain",
-reward:250,
-price:300,
-question:"AI может использоваться для?",
-options:["Аналитики","Печати","Монитора"],
-answer:"Аналитики"
-},
-{
-id:110,
+    const provider = new ethers.BrowserProvider(window.ethereum);
+    await provider.send("eth_requestAccounts", []);
 
-title:
-"AI",
+    const signer = await provider.getSigner();
+    const address = await signer.getAddress();
 
-reward:250,
+    const contract = new ethers.Contract(
+      CONTRACT_ADDRESS,
+      CONTRACT_ABI,
+      signer
+    );
 
-price:300,
+    setWallet(address);
+    setContract(contract);
 
-question:
-"в каком году OpenAI представили первую модель CHATGPT?",
-
-options:[
-"2020",
-"2023",
-"2022"
-],
-
-answer:
-"Аналитики"
-
-}
-];
-
-useEffect(()=>{
-const b= localStorage.getItem("eduBalance");
-const h= localStorage.getItem("eduHistory");
-const c= localStorage.getItem("eduCompleted");
-const o= localStorage.getItem("eduOwned");
-
-if(b) setBalance(Number(b));
-if(h) setHistory(JSON.parse(h));
-if(c) setCompleted(JSON.parse(c));
-if(o) setOwnedCourses(JSON.parse(o));
-},[]);
-
-async function connectWallet(){
-if(!window.ethereum){
-alert("Install MetaMask");
-return;
-}
-const provider= new ethers.BrowserProvider(window.ethereum);
-await provider.send("eth_requestAccounts", []);
-const signer= await provider.getSigner();
-const address= await signer.getAddress();
-setWallet(address);
-}
-
-async function askAI() {
-  if (!aiQuestion.trim()) {
-    alert("Введите вопрос!");
-    return;
+    await loadBalance(contract, address);
+    await loadHistory(contract, address);
+    await loadPurchasedCourses(contract, address);
   }
 
-  setAiLoading(true);
-  setAiAnswer("");
-  setAiSource("");
 
-  try {
-    const res = await axios.post("http://localhost:5174/ai/ask", {
-      question: aiQuestion.trim()
-    }, {
-      timeout: 30000
-    });
+  async function loadBalance(contractInstance, address) {
+    const raw = await contractInstance.balanceOf(address);
+    setBalance(Number(ethers.formatUnits(raw, 18)).toFixed(2));
+  }
 
-    setAiAnswer(res.data.answer);
-    setAiSource(res.data.source || "OpenRouter AI");
 
-  } catch (err) {
-    console.error("AI request failed:", err);
-    setAiAnswer("❌ Извините, AI временно недоступен. Пожалуйста, попробуйте позже.");
-    setAiSource("Error");
-  } finally {
+  async function loadHistory(contractInstance, address) {
+    const data = await contractInstance.getHistory(address);
+    const formatted = data.map((i) => ({
+      title: i.course,
+      reward: ethers.formatUnits(i.amount, 18),
+      time: new Date(Number(i.timestamp) * 1000).toLocaleString()
+    }));
+    setHistory(formatted);
+    setCompleted(formatted.map(x => x.title));
+  }
+
+
+  async function loadPurchasedCourses(contractInstance, address) {
+    if (!contractInstance || !address) return;
+
+    try {
+      const purchases = await contractInstance.getPurchases(address);
+      const purchasedIds = purchases.map(p => Number(p.courseId));
+      setPurchasedCourseIds(purchasedIds);
+
+      console.log("Купленные курсы ID:", purchasedIds);
+    } catch (err) {
+      console.error("Error loading purchases:", err);
+    }
+  }
+
+
+  async function completeCourse(course) {
+    if (!wallet) return alert("Connect wallet");
+
+    // 🔥 Проверка доступа: бесплатные всегда можно, платные только купленные
+    if (course.price > 0 && !purchasedCourseIds.includes(course.id)) {
+      return alert("❌ Сначала купите этот курс в Marketplace!");
+    }
+
+    if (selectedAnswers[course.id] !== course.answer) {
+      return alert("❌ Неправильный ответ");
+    }
+
+    try {
+      await axios.post("http://localhost:5174/reward", {
+        walletAddress: wallet,
+        reward: course.reward,
+        course: course.title
+      });
+
+      await loadBalance(contract, wallet);
+      await loadHistory(contract, wallet);
+
+      alert(`✅ Поздравляю! Вы получили ${course.reward} EDU`);
+    } catch (err) {
+      console.error(err);
+      alert("Ошибка при получении награды");
+    }
+  }
+
+
+  async function buyCourse(course) {
+    if (!wallet) return alert("Connect wallet first");
+
+    if (course.price === 0) {
+      alert("🎁 Этот курс бесплатный! Просто перейдите во вкладку Courses");
+      return;
+    }
+
+    try {
+      const tx = await contract.buyCourse(course.id, course.price);
+      await tx.wait();
+
+      await loadPurchasedCourses(contract, wallet);
+      await loadBalance(contract, wallet);
+
+      alert(`✅ Курс "${course.title}" успешно куплен! Теперь он доступен во вкладке Courses`);
+    } catch (err) {
+      console.error(err);
+      alert("Ошибка покупки: " + (err.reason || err.message));
+    }
+  }
+
+
+  async function askAI() {
+    if (!aiQuestion.trim()) return;
+    setAiLoading(true);
+    try {
+      const res = await axios.post("http://localhost:5174/ai/ask", {
+        question: aiQuestion
+      });
+      setAiAnswer(res.data.answer);
+    } catch (err) {
+      setAiAnswer("AI временно недоступен");
+    }
     setAiLoading(false);
   }
-}
 
-const handleAiKeyPress = (e) => {
-  if (e.key === 'Enter' && !e.shiftKey) {
-    e.preventDefault();
-    askAI();
-  }
-};
-
-const allCourses=[...defaultCourses, ...ownedCourses];
-
-function completeCourse(course){
-if(completed.includes(course.id)) return;
-
-if(selectedAnswers[course.id] !== course.answer){
-alert("Неправильный ответ");
-return;
-}
-
-const newBalance= balance + course.reward;
-const newCompleted=[...completed, course.id];
-const newHistory=[{
-title: course.title,
-reward: course.reward
-}, ...history];
-
-setBalance(newBalance);
-setCompleted(newCompleted);
-setHistory(newHistory);
-
-localStorage.setItem("eduBalance", newBalance);
-localStorage.setItem("eduCompleted", JSON.stringify(newCompleted));
-localStorage.setItem("eduHistory", JSON.stringify(newHistory));
-}
-
-function buyCourse(course){
-if(balance < course.price){
-alert("Недостаточно EDU");
-return;
-}
-
-const burn= Math.floor(course.price*0.1);
-const newBalance= balance - course.price;
-const newOwned=[...ownedCourses, course];
-
-setOwnedCourses(newOwned);
-setBalance(newBalance);
-
-localStorage.setItem("eduBalance", newBalance);
-localStorage.setItem("eduOwned", JSON.stringify(newOwned));
-
-alert(`Курс куплен\nСожжено: ${burn} EDU`);
-}
-
-return(
-<div style={{
-background:"#111",
-minHeight:"100vh",
-color:"white",
-padding:"30px",
-fontFamily:"Arial"
-}}>
-
-<h1>🎓 EduChain AI</h1>
-
-<div style={{
-display:"flex",
-justifyContent:"space-between",
-marginBottom:"30px"
-}}>
-<div>
-<button onClick={connectWallet} style={{
-padding:"10px",
-borderRadius:"10px",
-background:"#4f46e5",
-color:"white",
-border:"none",
-cursor:"pointer"
-}}>
-Connect Wallet
-</button>
-<p>{
-wallet ? `${wallet.slice(0,6)}...${wallet.slice(-4)}` : "Wallet not connected"
-}</p>
-</div>
-<div>
-<h2>💰 {balance} EDU</h2>
-</div>
-</div>
-
-<div style={{
-display:"flex",
-gap:"10px",
-marginBottom:"20px"
-}}>
-<button onClick={()=> setTab("courses")} style={{
-padding:"10px 20px",
-background: tab === "courses" ? "#4f46e5" : "#333",
-border:"none",
-color:"white",
-borderRadius:"8px",
-cursor:"pointer"
-}}>Courses</button>
-
-<button onClick={()=> setTab("market")} style={{
-padding:"10px 20px",
-background: tab === "market" ? "#4f46e5" : "#333",
-border:"none",
-color:"white",
-borderRadius:"8px",
-cursor:"pointer"
-}}>Marketplace</button>
-
-<button onClick={()=> setTab("ai")} style={{
-padding:"10px 20px",
-background: tab === "ai" ? "#4f46e5" : "#333",
-border:"none",
-color:"white",
-borderRadius:"8px",
-cursor:"pointer"
-}}>🤖 AI Tutor</button>
-
-<button onClick={()=> setTab("about")} style={{
-padding:"10px 20px",
-background: tab === "about" ? "#4f46e5" : "#333",
-border:"none",
-color:"white",
-borderRadius:"8px",
-cursor:"pointer"
-}}>About</button>
-</div>
-
-{/* Вкладка Courses */}
-{tab === "courses" && allCourses.map(course => (
-<div key={course.id} style={{
-background:"#1e1e1e",
-padding:"20px",
-marginBottom:"15px",
-borderRadius:"15px"
-}}>
-<h2>{course.title}</h2>
-<p>Reward: {course.reward} EDU</p>
-<p>{course.question}</p>
-<div style={{ display:"flex", gap:"10px" }}>
-{course.options.map(option => (
-<button key={option} onClick={() => setSelectedAnswers(prev => ({
-...prev,
-[course.id]: option
-}))} style={{
-padding:"8px 15px",
-background: selectedAnswers[course.id] === option ? "#4f46e5" : "#333",
-border:"none",
-color:"white",
-borderRadius:"6px",
-cursor:"pointer"
-}}>
-{option}
-</button>
-))}
-</div>
-<br/>
-<button disabled={completed.includes(course.id)} onClick={() => completeCourse(course)} style={{
-padding:"10px 20px",
-background: completed.includes(course.id) ? "#555" : "#4f46e5",
-border:"none",
-color:"white",
-borderRadius:"6px",
-cursor: completed.includes(course.id) ? "not-allowed" : "pointer"
-}}>
-{completed.includes(course.id) ? "✅ Completed" : "Submit"}
-</button>
-</div>
-))}
-
-{/* Вкладка Marketplace */}
-{tab === "market" && premiumCourses.filter(x => !ownedCourses.some(o => o.id === x.id)).map(course => (
-<div key={course.id} style={{
-background:"#1e1e1e",
-padding:"20px",
-marginBottom:"15px",
-borderRadius:"15px"
-}}>
-<h2>🔥 {course.title}</h2>
-<p>Price: {course.price} EDU</p>
-<p>Reward: {course.reward} EDU</p>
-<button onClick={() => buyCourse(course)} style={{
-padding:"10px 20px",
-background:"#4f46e5",
-border:"none",
-color:"white",
-borderRadius:"6px",
-cursor:"pointer"
-}}>
-Buy course
-</button>
-</div>
-))}
-
-{/* Вкладка AI Tutor */}
-{tab === "ai" && (
-<div style={{
-background:"#1e1e1e",
-padding:"25px",
-borderRadius:"15px",
-marginBottom:"20px"
-}}>
-<div style={{ display:"flex", justifyContent:"space-between", alignItems:"center", marginBottom:"20px" }}>
-<h2>🤖 AI Tutor Assistant</h2>
-{aiSource && <span style={{
-background:"#4f46e5",
-padding:"4px 12px",
-borderRadius:"20px",
-fontSize:"12px"
-}}>{aiSource}</span>}
-</div>
-
-<p style={{ color:"#aaa", marginBottom:"15px" }}>
-Ask anything about blockchain, smart contracts, Web3, cryptocurrencies or AI!
-</p>
-
-<textarea
-style={{
-width:"100%",
-padding:"12px",
-background:"#222",
-border:"1px solid #333",
-borderRadius:"8px",
-color:"white",
-fontSize:"14px",
-fontFamily:"Arial",
-resize:"vertical",
-marginBottom:"15px"
-}}
-placeholder="Example: What is a smart contract? How does blockchain work? Объясни на русском, что такое смарт-контракт?"
-rows={3}
-value={aiQuestion}
-onChange={(e) => setAiQuestion(e.target.value)}
-onKeyPress={handleAiKeyPress}
-disabled={aiLoading}
-/>
-
-<button onClick={askAI} disabled={aiLoading} style={{
-padding:"10px 20px",
-background: aiLoading ? "#555" : "#4f46e5",
-border:"none",
-color:"white",
-borderRadius:"8px",
-cursor: aiLoading ? "not-allowed" : "pointer",
-width:"100%"
-}}>
-{aiLoading ? "🤔 Thinking..." : "Ask AI"}
-</button>
-
-{aiLoading && (
-<div style={{
-marginTop:"20px",
-padding:"15px",
-background:"#0a0a0a",
-borderRadius:"8px",
-textAlign:"center"
-}}>
-Getting answer from AI...
-</div>
-)}
-
-{aiAnswer && !aiLoading && (
-<div style={{
-marginTop:"20px",
-padding:"15px",
-background:"#0a0a0a",
-borderRadius:"8px",
-borderLeft:"3px solid #4f46e5"
-}}>
-<div style={{
-display:"flex",
-justifyContent:"space-between",
-alignItems:"center",
-marginBottom:"10px"
-}}>
-<strong style={{ color:"#4f46e5" }}>🤖 AI Response</strong>
-<button onClick={() => navigator.clipboard.writeText(aiAnswer)} style={{
-padding:"5px 10px",
-background:"#333",
-border:"none",
-color:"white",
-borderRadius:"4px",
-cursor:"pointer",
-fontSize:"12px"
-}}>
-📋 Copy
-</button>
-</div>
-<div style={{
-lineHeight:"1.6",
-whiteSpace:"pre-wrap"
-}}>
-{aiAnswer}
-</div>
-</div>
-)}
-</div>
-)}
-
-{/* Вкладка About - КРАСИВАЯ ВЕРСИЯ */}
-{tab === "about" && (
-  <div style={{
-    background: "linear-gradient(135deg, #667eea 0%, #764ba2 100%)",
-    borderRadius: "20px",
-    padding: "80px",
-    marginBottom: "40px",
-    boxShadow: "0 10px 40px rgba(0,0,0,0.3)"
-  }}>
-    {/* Hero секция */}
+  return (
     <div style={{
-      textAlign: "center",
-      marginBottom: "70px"
-    }}>
-      <div style={{
-        fontSize: "60px",
-        marginBottom: "0px"
-      }}></div>
-      <h1 style={{
-        fontSize: "2.5em",
-        margin: "0 0 15px 0",
-        background: "linear-gradient(135deg, #fff 0%, #e0d4ff 100%)",
-        WebkitBackgroundClip: "text",
-        WebkitTextFillColor: "transparent"
-      }}>EduChain AI</h1>
-      <p style={{
-        fontSize: "1.2em",
-        opacity: 0.8,
-        margin: 20
-      }}>Learn-to-Earn платформа нового поколения</p>
-    </div>
-
-    {/* Основная информация */}
-    <div style={{
-      background: "rgba(255,255,255,0.1)",
-      backdropFilter: "blur(10px)",
-      borderRadius: "15px",
+      background: "#111",
+      minHeight: "100vh",
+      color: "white",
       padding: "30px",
-      marginBottom: "30px"
+      fontFamily: "Arial"
     }}>
-      <h2 style={{
-        margin: "0 0 20px 0",
-        fontSize: "1.8em"
-      }}>🚀 Что такое EduChain?</h2>
-      <p style={{
-        lineHeight: "1.8",
-        fontSize: "1.1em",
-        margin: 0
-      }}>
-        EduChain — это инновационная образовательная платформа, построенная на принципах Web3.
-        Мы объединяем качественное обучение с технологией блокчейн, чтобы вы не только получали знания,
-        но и зарабатывали реальную ценность за свои успехи.
-      </p>
-    </div>
 
-    {/* Преимущества */}
-    <div style={{
-      display: "grid",
-      gridTemplateColumns: "repeat(auto-fit, minmax(250px, 1fr))",
-      gap: "20px",
-      marginBottom: "30px"
-    }}>
-      <div style={{
-        background: "rgba(255,255,255,0.1)",
-        backdropFilter: "blur(10px)",
-        borderRadius: "15px",
-        padding: "20px",
-        textAlign: "center"
-      }}>
-        <div style={{ fontSize: "40px", marginBottom: "10px" }}>💰</div>
-        <h3 style={{ margin: "0 0 10px 0" }}>Learn & Earn</h3>
-        <p style={{ margin: 0, opacity: 0.9 }}>Проходи курсы и получай EDU токены за правильные ответы</p>
-      </div>
+      <h1>🎓 EduChain AI</h1>
 
-      <div style={{
-        background: "rgba(255,255,255,0.1)",
-        backdropFilter: "blur(10px)",
-        borderRadius: "15px",
-        padding: "20px",
-        textAlign: "center"
-      }}>
-        <div style={{ fontSize: "40px", marginBottom: "10px" }}>🔗</div>
-        <h3 style={{ margin: "0 0 10px 0" }}>Web3 Native</h3>
-        <p style={{ margin: 0, opacity: 0.9 }}>Полная интеграция с MetaMask и блокчейн технологиями</p>
-      </div>
-
-      <div style={{
-        background: "rgba(255,255,255,0.1)",
-        backdropFilter: "blur(10px)",
-        borderRadius: "15px",
-        padding: "20px",
-        textAlign: "center"
-      }}>
-        <div style={{ fontSize: "40px", marginBottom: "10px" }}>🤖</div>
-        <h3 style={{ margin: "0 0 10px 0" }}>AI Tutor</h3>
-        <p style={{ margin: 0, opacity: 0.9 }}>Искусственный интеллект поможет ответить на любые вопросы</p>
-      </div>
-
-      <div style={{
-        background: "rgba(255,255,255,0.1)",
-        backdropFilter: "blur(10px)",
-        borderRadius: "15px",
-        padding: "20px",
-        textAlign: "center"
-      }}>
-        <div style={{ fontSize: "40px", marginBottom: "10px" }}>🎯</div>
-        <h3 style={{ margin: "0 0 10px 0" }}>Реальные знания</h3>
-        <p style={{ margin: 0, opacity: 0.9 }}>Практические курсы по блокчейну, AI и современным технологиям</p>
-      </div>
-    </div>
-
-    {/* Токеномика */}
-    <div style={{
-      background: "rgba(255,255,255,0.1)",
-      backdropFilter: "blur(10px)",
-      borderRadius: "15px",
-      padding: "30px",
-      marginBottom: "30px"
-    }}>
-      <h2 style={{
-        margin: "0 0 20px 0",
-        fontSize: "1.8em",
-        textAlign: "center"
-      }}>📊 Токеномика EDU</h2>
-
-      <div style={{
-        display: "grid",
-        gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))",
-        gap: "15px"
-      }}>
-        <div style={{ textAlign: "center" }}>
-          <div style={{ fontSize: "28px", fontWeight: "bold", color: "#ffd700" }}>1,000,000</div>
-          <div style={{ opacity: 0.9 }}>Макс. эмиссия</div>
-        </div>
-        <div style={{ textAlign: "center" }}>
-          <div style={{ fontSize: "28px", fontWeight: "bold", color: "#ffd700" }}>10%</div>
-          <div style={{ opacity: 0.9 }}>Сжигание токенов</div>
-        </div>
-        <div style={{ textAlign: "center" }}>
-          <div style={{ fontSize: "28px", fontWeight: "bold", color: "#ffd700" }}>50-150</div>
-          <div style={{ opacity: 0.9 }}>EDU за курс</div>
-        </div>
-        <div style={{ textAlign: "center" }}>
-          <div style={{ fontSize: "28px", fontWeight: "bold", color: "#ffd700" }}>DAO</div>
-          <div style={{ opacity: 0.9 }}>Управление</div>
-        </div>
-      </div>
-    </div>
-
-    {/* Как начать */}
-    <div style={{
-      background: "rgba(255,255,255,0.1)",
-      backdropFilter: "blur(10px)",
-      borderRadius: "15px",
-      padding: "30px"
-    }}>
-      <h2 style={{
-        margin: "0 0 20px 0",
-        fontSize: "1.8em",
-        textAlign: "center"
-      }}>🚀 Как начать зарабатывать?</h2>
-
-      <div style={{
-        display: "flex",
-        flexDirection: "column",
-        gap: "15px"
-      }}>
-        <div style={{
-          display: "flex",
-          alignItems: "center",
-          gap: "15px",
-          padding: "10px",
-          background: "rgba(255,255,255,0.05)",
-          borderRadius: "10px"
-        }}>
-          <div style={{
-            width: "40px",
-            height: "40px",
-            background: "#4f46e5",
-            borderRadius: "50%",
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            fontWeight: "bold"
-          }}>1</div>
-          <div>
-            <strong>Установите MetaMask</strong>
-            <p style={{ margin: "5px 0 0 0", fontSize: "0.9em", opacity: 0.9 }}>Подключите кошелек к платформе</p>
-          </div>
-        </div>
-
-        <div style={{
-          display: "flex",
-          alignItems: "center",
-          gap: "15px",
-          padding: "10px",
-          background: "rgba(255,255,255,0.05)",
-          borderRadius: "10px"
-        }}>
-          <div style={{
-            width: "40px",
-            height: "40px",
-            background: "#4f46e5",
-            borderRadius: "50%",
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            fontWeight: "bold"
-          }}>2</div>
-          <div>
-            <strong>Выберите курс</strong>
-            <p style={{ margin: "5px 0 0 0", fontSize: "0.9em", opacity: 0.9 }}>Начните с бесплатных курсов или купите премиум</p>
-          </div>
-        </div>
-
-        <div style={{
-          display: "flex",
-          alignItems: "center",
-          gap: "15px",
-          padding: "10px",
-          background: "rgba(255,255,255,0.05)",
-          borderRadius: "10px"
-        }}>
-          <div style={{
-            width: "40px",
-            height: "40px",
-            background: "#4f46e5",
-            borderRadius: "50%",
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            fontWeight: "bold"
-          }}>3</div>
-          <div>
-            <strong>Отвечайте на вопросы</strong>
-            <p style={{ margin: "5px 0 0 0", fontSize: "0.9em", opacity: 0.9 }}>Проверьте знания и получите EDU токены</p>
-          </div>
-        </div>
-
-        <div style={{
-          display: "flex",
-          alignItems: "center",
-          gap: "15px",
-          padding: "10px",
-          background: "rgba(255,255,255,0.05)",
-          borderRadius: "10px"
-        }}>
-          <div style={{
-            width: "40px",
-            height: "40px",
-            background: "#4f46e5",
-            borderRadius: "50%",
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            fontWeight: "bold"
-          }}>4</div>
-          <div>
-            <strong>Используйте AI Tutor</strong>
-            <p style={{ margin: "5px 0 0 0", fontSize: "0.9em", opacity: 0.9 }}>Получайте ответы на любые вопросы от искусственного интеллекта</p>
-          </div>
-        </div>
-      </div>
-    </div>
-
-    {/* CTA кнопка */}
-    <div style={{
-      textAlign: "center",
-      marginTop: "30px"
-    }}>
-      <button onClick={() => setTab("courses")} style={{
-        background: "white",
-        color: "#667eea",
+      <button onClick={connectWallet} style={{
+        padding: "10px 20px",
+        background: "#4f46e5",
         border: "none",
-        padding: "15px 40px",
-        fontSize: "1.1em",
-        fontWeight: "bold",
-        borderRadius: "50px",
-        cursor: "pointer",
-        transition: "transform 0.2s"
+        color: "white",
+        borderRadius: "8px",
+        cursor: "pointer"
       }}>
-        Начать обучение →
+        Connect Wallet
       </button>
+
+      <p>
+        {wallet
+          ? `${wallet.slice(0,6)}...${wallet.slice(-4)}`
+          : "Wallet not connected"}
+      </p>
+
+      <h2>💰 {balance} EDU</h2>
+
+      {/* NAV */}
+      <div style={{ display: "flex", gap: "10px", marginBottom: "25px", flexWrap: "wrap" }}>
+        <button onClick={() => setTab("courses")} style={{
+          padding: "10px 20px",
+          background: tab === "courses" ? "#4f46e5" : "#333",
+          border: "none",
+          color: "white",
+          borderRadius: "8px",
+          cursor: "pointer"
+        }}>
+          📚 My Courses ({availableCourses.length})
+        </button>
+        <button onClick={() => setTab("market")} style={{
+          padding: "10px 20px",
+          background: tab === "market" ? "#4f46e5" : "#333",
+          border: "none",
+          color: "white",
+          borderRadius: "8px",
+          cursor: "pointer"
+        }}>
+          🛒 Marketplace
+        </button>
+        <button onClick={() => setTab("ai")} style={{
+          padding: "10px 20px",
+          background: tab === "ai" ? "#4f46e5" : "#333",
+          border: "none",
+          color: "white",
+          borderRadius: "8px",
+          cursor: "pointer"
+        }}>
+          🤖 AI Tutor
+        </button>
+        <button onClick={() => setTab("history")} style={{
+          padding: "10px 20px",
+          background: tab === "history" ? "#4f46e5" : "#333",
+          border: "none",
+          color: "white",
+          borderRadius: "8px",
+          cursor: "pointer"
+        }}>
+          📜 History
+        </button>
+      </div>
+
+      {/* 🔥 COURSES - Бесплатные всегда + купленные платные */}
+      {tab === "courses" && (
+        <div>
+          {availableCourses.length === 0 ? (
+            <div style={{
+              background: "#1e1e1e",
+              padding: "40px",
+              borderRadius: "15px",
+              textAlign: "center"
+            }}>
+              <h3>📚 У вас пока нет курсов</h3>
+              <p>Перейдите во вкладку Marketplace, чтобы купить платные курсы</p>
+            </div>
+          ) : (
+            availableCourses.map(course => {
+              const isCompleted = completed.includes(course.title);
+              const isFree = course.price === 0;
+
+              return (
+                <div key={course.id} style={{
+                  background: "#1e1e1e",
+                  padding: "20px",
+                  borderRadius: "15px",
+                  marginBottom: "20px",
+                  borderLeft: isFree ? "4px solid #10b981" : "4px solid #f59e0b"
+                }}>
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                    <h2>{course.title}</h2>
+                    {isFree ? (
+                      <span style={{
+                        background: "#10b981",
+                        padding: "4px 12px",
+                        borderRadius: "20px",
+                        fontSize: "12px"
+                      }}>🎁 FREE</span>
+                    ) : (
+                      <span style={{
+                        background: "#f59e0b",
+                        padding: "4px 12px",
+                        borderRadius: "20px",
+                        fontSize: "12px"
+                      }}>💰 Purchased</span>
+                    )}
+                  </div>
+                  <p>🎁 Reward: {course.reward} EDU</p>
+                  <p>❓ {course.question}</p>
+
+                  <div style={{ display: "flex", gap: "10px", marginTop: "10px", flexWrap: "wrap" }}>
+                    {course.options.map(opt => (
+                      <button
+                        key={opt}
+                        onClick={() =>
+                          setSelectedAnswers(prev => ({
+                            ...prev,
+                            [course.id]: opt
+                          }))
+                        }
+                        style={{
+                          padding: "10px",
+                          background: selectedAnswers[course.id] === opt ? "#4f46e5" : "#333",
+                          color: "white",
+                          border: "none",
+                          borderRadius: "8px",
+                          cursor: "pointer"
+                        }}
+                      >
+                        {opt}
+                      </button>
+                    ))}
+                  </div>
+
+                  <button
+                    disabled={isCompleted}
+                    onClick={() => completeCourse(course)}
+                    style={{
+                      marginTop: "15px",
+                      padding: "10px 20px",
+                      background: isCompleted ? "#555" : "#10b981",
+                      border: "none",
+                      color: "white",
+                      borderRadius: "8px",
+                      cursor: isCompleted ? "not-allowed" : "pointer"
+                    }}
+                  >
+                    {isCompleted ? "✅ Completed" : "Submit & Get Reward"}
+                  </button>
+                </div>
+              );
+            })
+          )}
+        </div>
+      )}
+
+      {/* MARKETPLACE - ВСЕ КУРСЫ */}
+      {tab === "market" && (
+        <div>
+          <h3 style={{ marginBottom: "15px" }}>🎓 Все доступные курсы</h3>
+          {allCourses.map(course => {
+            const isBought = purchasedCourseIds.includes(course.id);
+            const isFree = course.price === 0;
+
+            return (
+              <div key={course.id} style={{
+                background: "#1e1e1e",
+                padding: "20px",
+                borderRadius: "15px",
+                marginBottom: "20px"
+              }}>
+                <h2>{course.title}</h2>
+                {isFree ? (
+                  <p style={{ color: "#10b981" }}>🎁 БЕСПЛАТНЫЙ КУРС</p>
+                ) : (
+                  <>
+                    <p>💰 Price: {course.price} EDU</p>
+                    <p>🎁 Reward: {course.reward} EDU</p>
+                    <p>💡 Profit: {course.reward - course.price} EDU</p>
+                  </>
+                )}
+
+                <button
+                  disabled={isBought || isFree}
+                  onClick={() => buyCourse(course)}
+                  style={{
+                    marginTop: "10px",
+                    padding: "10px 20px",
+                    background: (isBought || isFree) ? "#555" : "#4f46e5",
+                    border: "none",
+                    color: "white",
+                    borderRadius: "8px",
+                    cursor: (isBought || isFree) ? "not-allowed" : "pointer"
+                  }}
+                >
+                  {isFree ? "🎁 Free Course (in Courses tab)" :
+                   isBought ? "✅ Already owned" : "Buy Course"}
+                </button>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {/* AI TUTOR */}
+      {tab === "ai" && (
+        <div style={{
+          background: "#1e1e1e",
+          padding: "25px",
+          borderRadius: "15px"
+        }}>
+          <h3>🤖 AI Tutor</h3>
+
+          <textarea
+            rows={4}
+            value={aiQuestion}
+            onChange={(e) => setAiQuestion(e.target.value)}
+            placeholder="Ask me anything about blockchain, smart contracts, or crypto..."
+            style={{
+              width: "100%",
+              background: "#222",
+              color: "white",
+              padding: "12px",
+              borderRadius: "10px",
+              border: "1px solid #333",
+              marginBottom: "10px"
+            }}
+          />
+
+          <button onClick={askAI} style={{
+            padding: "10px 20px",
+            background: "#4f46e5",
+            border: "none",
+            color: "white",
+            borderRadius: "8px",
+            cursor: "pointer"
+          }}>
+            {aiLoading ? "Thinking..." : "Ask AI"}
+          </button>
+
+          {aiAnswer && (
+            <div style={{
+              marginTop: "20px",
+              background: "#0a0a0a",
+              padding: "15px",
+              borderRadius: "10px",
+              borderLeft: "4px solid #4f46e5"
+            }}>
+              <strong>🤖 AI Answer:</strong>
+              <p>{aiAnswer}</p>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* HISTORY */}
+      {tab === "history" && (
+        <div>
+          <h3>📜 Reward History</h3>
+          {history.length === 0 ? (
+            <p>No rewards yet. Complete some courses!</p>
+          ) : (
+            history.map((h, i) => (
+              <div key={i} style={{
+                background: "#1e1e1e",
+                padding: "15px",
+                borderRadius: "10px",
+                marginBottom: "10px"
+              }}>
+                <h3>{h.title}</h3>
+                <p>+{h.reward} EDU</p>
+                <p style={{ fontSize: "12px", color: "#888" }}>{h.time}</p>
+              </div>
+            ))
+          )}
+        </div>
+      )}
+
     </div>
-  </div>
-)}
-
-<hr style={{ margin:"30px 0" }}/>
-
-<h2>History</h2>
-{history.map((item,index) => (
-<p key={index}>+{item.reward} EDU — {item.title}</p>
-))}
-</div>
-);
+  );
 }
 
 export default App;
